@@ -2,7 +2,7 @@ import { useCallback, useRef, useState } from 'react';
 import { describeError, fetchGraph, retrySource } from '../api';
 import { buildDemo, buildDemoRetry, DEMO_DOMAIN } from '../demo';
 import { applyRetry, withSourceStatus } from '../graph/mergeGraph';
-import { fetchInvestigationGraph } from '../investigations';
+import { fetchInvestigationNetwork, startInvestigation } from '../investigations';
 import type { InvestigationItem } from '../investigations';
 import type { RawGraph } from '../types';
 
@@ -85,11 +85,55 @@ export function useGraphData() {
   }, [replaceGraph]);
 
   /* ───── расследования ───── */
+  const start = useCallback(
+    async (input: string): Promise<{ ok: boolean; message?: string; duplicate?: boolean }> => {
+      const d = input.trim().toLowerCase().replace(/\.$/, '');
+      if (!d) return { ok: false, message: 'Укажи домен для расследования' };
+
+      abortRef.current?.abort();
+      const ctrl = new AbortController();
+      abortRef.current = ctrl;
+      setStatus({ kind: 'loading' });
+      const t0 = performance.now();
+
+      try {
+        const data = await startInvestigation(d, ctrl.signal);
+        let graph = data;
+        if (data.meta?.investigationId) {
+          try {
+            const network = await fetchInvestigationNetwork(data.meta.investigationId, ctrl.signal);
+            if (network.nodes.some((n) => n.caseIds?.includes(data.meta!.investigationId!))) {
+              graph = { ...network, meta: { ...data.meta, ...network.meta, sources: data.meta.sources, runId: data.meta.runId } };
+            }
+          } catch {
+            /* новое расследование уже сохранено, можно показать его локальный граф */
+          }
+        }
+        if (ctrl.signal.aborted) return { ok: false, message: 'Запрос отменён' };
+        replaceGraph(graph, d, false);
+        setStatus({ kind: 'ok', ms: performance.now() - t0, nodes: graph.nodes.length, at: now() });
+        return { ok: true };
+      } catch (e) {
+        const duplicate = typeof e === 'object' && e !== null && 'status' in e && e.status === 409;
+        const message = e instanceof Error ? e.message : 'Не удалось начать расследование';
+        if (abortRef.current === ctrl) setStatus({ kind: 'error', message });
+        return { ok: false, message, duplicate };
+      } finally {
+        if (abortRef.current === ctrl) abortRef.current = null;
+      }
+    },
+    [replaceGraph]
+  );
+
   const openInvestigation = useCallback(
     async (item: InvestigationItem): Promise<{ ok: boolean; message?: string }> => {
+      abortRef.current?.abort();
+      const ctrl = new AbortController();
+      abortRef.current = ctrl;
       try {
-        const data = await fetchInvestigationGraph(item.id);
-        if (!data) return { ok: false, message: 'Загрузка графа расследования пока не реализована на бэке.' };
+        const data = await fetchInvestigationNetwork(item.id, ctrl.signal);
+        if (!data.nodes.some((n) => n.caseIds?.includes(item.id))) throw new Error('В деле пока нет сохранённых сущностей');
+        if (ctrl.signal.aborted) return { ok: false, message: 'Запрос отменён' };
         const withId: RawGraph = {
           ...data,
           meta: { sources: {}, ...data.meta, investigationId: data.meta?.investigationId ?? item.id },
@@ -99,6 +143,8 @@ export function useGraphData() {
         return { ok: true };
       } catch (e) {
         return { ok: false, message: describeError(e, false, 0) };
+      } finally {
+        if (abortRef.current === ctrl) abortRef.current = null;
       }
     },
     [replaceGraph]
@@ -124,22 +170,26 @@ export function useGraphData() {
       const patch = demoRef.current
         ? await buildDemoRetry(source)
         : await retrySource(source, domainRef.current, base.meta?.investigationId, ctrl.signal);
+      if (retryRef.current.get(source) !== ctrl) return;
       const ms = Math.round(performance.now() - t0);
       setRaw((prev) => (prev ? applyRetry(prev, source, patch, ms, protectedId) : prev));
     } catch (e) {
+      if (retryRef.current.get(source) !== ctrl) return;
       const ms = Math.round(performance.now() - t0);
       const message = describeError(e, timedOut, RETRY_TIMEOUT_MS / 1000);
       setRaw((prev) => (prev ? withSourceStatus(prev, source, { ok: false, message, ms }) : prev));
     } finally {
       window.clearTimeout(timer);
-      retryRef.current.delete(source);
-      setRetrying((s) => {
-        const n = new Set(s);
-        n.delete(source);
-        return n;
-      });
+      if (retryRef.current.get(source) === ctrl) {
+        retryRef.current.delete(source);
+        setRetrying((s) => {
+          const n = new Set(s);
+          n.delete(source);
+          return n;
+        });
+      }
     }
   }, []);
 
-  return { raw, graphKey, domain, status, retrying, load, loadDemo, cancel, retry, openInvestigation };
+  return { raw, graphKey, domain, status, retrying, load, start, loadDemo, cancel, retry, openInvestigation };
 }

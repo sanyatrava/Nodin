@@ -1,9 +1,9 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { CanvasApi, FocusRequest } from './components/GraphCanvas';
 import { GraphCanvas } from './components/GraphCanvas';
+import { CaseBoard } from './components/CaseBoard';
 import { Icon } from './components/Icon';
 import { LeftPanel } from './components/LeftPanel';
-import type { LeftTab } from './components/LeftPanel';
 import { RightPanel } from './components/RightPanel';
 import { Toast } from './components/Toast';
 import { TopControls } from './components/TopControls';
@@ -42,9 +42,9 @@ function mergeExpanded(prev: Set<string>, oldModel: Model, next: Model): Set<str
 }
 
 export default function App() {
-  const { raw, graphKey, domain: loadedDomain, status, retrying, load, loadDemo, cancel, retry, openInvestigation } = useGraphData();
-  const [domain, setDomain] = useState('github.com');
-  const [tab, setTab] = useState<LeftTab>('search');
+  const { raw, graphKey, domain: loadedDomain, status, retrying, start, loadDemo, retry, openInvestigation } = useGraphData();
+  const [view, setView] = useState<'graph' | 'board'>('graph');
+  const pendingEvidence = useRef<string | null>(null);
   const [mode, setMode] = useState<LayoutMode>('tree');
   const [leftOpen, setLeftOpen] = useState(true);
   const [rightOpen, setRightOpen] = useState(true);
@@ -91,7 +91,8 @@ export default function App() {
   /* клик по узлу в графе: подсветить связи, повторный клик снимает подсветку */
   const handleNodeClick = useCallback((id: string) => {
     setSelectedId((prev) => (prev === id ? null : id));
-  }, []);
+    if (model.shared.has(id)) setRightOpen(true);
+  }, [model]);
 
   const handleBackgroundClick = useCallback(() => setSelectedId(null), []);
 
@@ -113,20 +114,45 @@ export default function App() {
         return next;
       });
       setSelectedId(id);
+      if (model.shared.has(id)) setRightOpen(true);
       setFocus({ id, n: Date.now() });
     },
     [model]
   );
 
-  /* открытие расследования: сама загрузка графа пока заглушка в src/investigations.ts */
+  useEffect(() => {
+    const id = pendingEvidence.current;
+    if (view === 'graph' && id) {
+      pendingEvidence.current = null;
+      if (model.nodes.has(id)) reveal(id);
+      else say('Общая сущность изменилась или исчезла из дела');
+    }
+  }, [model, view, reveal, say]);
+
+  const revealConnections = useCallback((id: string) => {
+    setExpanded((prev) => {
+      const next = new Set(prev);
+      for (const e of model.adj.get(id) ?? []) {
+        const other = e.from === id ? e.to : e.from;
+        ancestors(model, other).forEach((a) => next.add(a));
+      }
+      return next;
+    });
+  }, [model]);
+
+  /* открытие дела с доски и переход к общей сущности */
   const handleOpenInvestigation = useCallback(
-    async (item: InvestigationItem) => {
+    async (item: InvestigationItem, evidence?: string) => {
       const res = await openInvestigation(item);
       if (res.ok) {
-        setDomain(item.domain);
-        setTab('search');
+        pendingEvidence.current = evidence ?? null;
+        setView('graph');
+        if (evidence) setRightOpen(true);
+        say(`Открыто расследование ${item.domain}`);
+        return true;
       } else {
-        say(res.message ?? 'Не удалось открыть расследование.');
+        say(res.message ?? 'Не удалось открыть расследование');
+        return false;
       }
     },
     [openInvestigation, say]
@@ -145,7 +171,7 @@ export default function App() {
   });
 
   return (
-    <div style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, display: 'flex', background: THEME.bg, fontFamily: FONT }}>
+    <div style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, display: 'flex', flexDirection: 'column', background: THEME.bg, fontFamily: FONT }}>
       <style>{`
         *::-webkit-scrollbar { width: 8px; height: 8px }
         *::-webkit-scrollbar-thumb { background: #2a323d; border-radius: 4px }
@@ -153,18 +179,25 @@ export default function App() {
         @keyframes dmSpin { to { transform: rotate(360deg) } }
       `}</style>
 
+      <nav style={{ display: 'flex', alignItems: 'center', gap: 6, height: 44, flexShrink: 0, padding: '0 12px', borderBottom: `1px solid ${THEME.border}`, background: THEME.panel, color: THEME.text }}>
+        <span style={{ fontSize: 13, fontWeight: 700, letterSpacing: '0.12em', marginRight: 18, color: THEME.accent }}>LAIN //</span>
+        {([['graph', 'Расследование'], ['board', 'Доска дел']] as const).map(([id, label]) => (
+          <button key={id} onClick={() => setView(id)} aria-pressed={view === id}
+            style={{ height: 32, padding: '0 12px', background: view === id ? THEME.raised : 'transparent', border: `1px solid ${view === id ? THEME.border : 'transparent'}`, borderBottomColor: view === id ? THEME.thread : 'transparent', color: view === id ? THEME.text : THEME.muted, font: `12px ${FONT}`, cursor: 'pointer' }}>
+            {view === id ? '[*]' : '[ ]'} {label}
+          </button>
+        ))}
+        <span style={{ marginLeft: 'auto', color: THEME.muted, fontSize: 11, overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis' }}>{loadedDomain}</span>
+      </nav>
+      <div style={{ position: 'relative', display: 'flex', flex: 1, minHeight: 0 }}>
+
       {/* левое выдвижное меню */}
-      <aside style={drawer(leftOpen, LEFT_W, 'left')}>
+      <aside aria-hidden={view === 'board'} style={{ ...drawer(leftOpen, LEFT_W, 'left'), visibility: view === 'board' ? 'hidden' : 'visible' }}>
         <div style={{ width: LEFT_W, height: '100%' }}>
           <LeftPanel
-            tab={tab}
-            onTab={setTab}
             onHide={() => setLeftOpen(false)}
-            domain={domain}
-            onDomainChange={setDomain}
-            onSubmit={() => void load(domain)}
+            onStart={start}
             onDemo={loadDemo}
-            onCancel={cancel}
             status={status}
             sources={sources}
             retrying={retrying}
@@ -173,14 +206,12 @@ export default function App() {
             visible={visible}
             selectedId={selectedId}
             onPick={reveal}
-            currentInvestigationId={raw?.meta?.investigationId}
-            onOpenInvestigation={(item) => void handleOpenInvestigation(item)}
           />
         </div>
       </aside>
 
       {/* холст */}
-      <main style={{ position: 'relative', flex: 1, minWidth: 0 }}>
+      <main aria-hidden={view === 'board'} style={{ position: 'relative', flex: 1, minWidth: 0, opacity: view === 'board' ? 0 : 1, transform: view === 'board' ? 'scale(0.985)' : 'scale(1)', transition: 'opacity 0.28s ease, transform 0.28s ease', pointerEvents: view === 'board' ? 'none' : 'auto' }}>
         <GraphCanvas
           model={model}
           expanded={expanded}
@@ -232,21 +263,31 @@ export default function App() {
               pointerEvents: 'none',
             }}
           >
-            Введите домен в меню слева и нажмите «Найти».
+            Введи домен в меню слева и начни новое расследование
             <br />
-            Без сервера можно открыть демо-данные.
+            Можно открыть демо-расследование без сервера
           </div>
         )}
 
-        <Toast message={notice} />
+        {!!model.connections.length && (
+          <div style={{ position: 'absolute', bottom: 14, left: 12, zIndex: 5, display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center', padding: '7px 10px', color: THEME.muted, fontSize: 11, border: `1px solid ${THEME.border}`, background: THEME.panel }}>
+            <span style={{ color: THEME.thread }}>●----●</span>
+            <span>{model.shared.size} общих сущностей</span>
+            <button onClick={() => reveal(model.primary)} style={{ border: 0, padding: 0, background: 'transparent', color: THEME.accent, font: 'inherit', cursor: 'pointer' }}>[ к домену ]</button>
+            <button onClick={() => { const id = model.shared.keys().next().value; if (id) reveal(id); }} style={{ border: 0, padding: 0, background: 'transparent', color: THEME.thread, font: 'inherit', cursor: 'pointer' }}>[ к связям ]</button>
+          </div>
+        )}
       </main>
 
       {/* правое выдвижное меню */}
-      <aside style={drawer(rightOpen, RIGHT_W, 'right')}>
+      <aside aria-hidden={view === 'board'} style={{ ...drawer(rightOpen, RIGHT_W, 'right'), visibility: view === 'board' ? 'hidden' : 'visible' }}>
         <div style={{ width: RIGHT_W, height: '100%' }}>
-          <RightPanel model={model} visible={visible} selectedId={selectedId} onPick={reveal} onHide={() => setRightOpen(false)} />
+          <RightPanel model={model} visible={visible} selectedId={selectedId} onPick={reveal} onRevealConnections={revealConnections} expanded={expanded} onHide={() => setRightOpen(false)} />
         </div>
       </aside>
+      <CaseBoard visible={view === 'board'} currentId={raw?.meta?.investigationId} onNew={() => { setView('graph'); setLeftOpen(true); }} onOpen={handleOpenInvestigation} />
+      <Toast message={notice} />
+      </div>
     </div>
   );
 }
