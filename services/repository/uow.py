@@ -15,6 +15,7 @@ class UnitOfWork:
 
     async def __aenter__(self):
         self.session = self._session_factory()
+        await self.session.__aenter__()
 
         # Все репозитории работают через одну сессию и не делают commit самостоятельно
         self.entity = EntityRepository(self.session)
@@ -24,13 +25,9 @@ class UnitOfWork:
         return self
 
     async def __aexit__(self, exc_type, exc_val, tb) -> None:
-        try:
-            # Если сервис не вызвал commit или произошла ошибка, изменения не сохраняются
-            # После успешного commit открытой транзакции может уже не быть
-            if self.session.in_transaction():
-                await self.rollback()
-        finally:
-            await self.session.close()
+        # Контекст AsyncSession закрывает соединение и откатывает незавершённую транзакцию
+        # SQLAlchemy защищает закрытие сессии от отмены запроса через asyncio.shield
+        await self.session.__aexit__(exc_type, exc_val, tb)
 
     async def commit(self) -> None:
         await self.session.commit()

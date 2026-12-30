@@ -1,3 +1,4 @@
+from itertools import batched
 from typing import Any
 
 from sqlalchemy.dialects.postgresql import insert as pg_insert
@@ -53,16 +54,19 @@ class RelationshipsRepo:
         if not unique_rels:
             return []
 
-        # Массовый UPSERT по составному ограничению uq_rel_source_target_type
-        stmt = pg_insert(Relationship).values(list(unique_rels.values()))
-        upsert_stmt = stmt.on_conflict_do_update(
-            constraint="uq_rel_source_target_type",
-            set_={
-                "meta_info": stmt.excluded.meta_info,
-                "updated_at": func.now(),
-            },
-        ).returning(Relationship.id)
+        ids = []
+        rows = [unique_rels[key] for key in sorted(unique_rels)]
+        # UPSERT по составному ограничению uq_rel_source_target_type
+        for batch in batched(rows, 1000):
+            stmt = pg_insert(Relationship).values(list(batch))
+            upsert_stmt = stmt.on_conflict_do_update(
+                constraint="uq_rel_source_target_type",
+                set_={
+                    "meta_info": stmt.excluded.meta_info,
+                    "updated_at": func.now(),
+                },
+            ).returning(Relationship.id)
+            result = await self.session.execute(upsert_stmt)
+            ids.extend(int(row_id) for row_id in result.scalars().all())
 
-
-        result = await self.session.execute(upsert_stmt)
-        return [int(row_id) for row_id in result.scalars().all()]
+        return ids

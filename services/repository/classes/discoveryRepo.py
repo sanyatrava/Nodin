@@ -1,7 +1,7 @@
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.dialects.postgresql import distinct_on, insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import func, select
 
@@ -73,7 +73,8 @@ class DiscoveryRunRepository:
             )
             .join(SourceResult, SourceResult.discovery_run_id == DiscoveryRun.id)
             .where(DiscoveryRun.investigation_id == investigation_id)
-            .order_by(DiscoveryRun.id.desc(), SourceResult.id.desc())
+            .ext(distinct_on(SourceResult.source))
+            .order_by(SourceResult.source, DiscoveryRun.id.desc(), SourceResult.id.desc())
         )
 
         rows = (await self.session.execute(stmt)).mappings().all()
@@ -81,10 +82,10 @@ class DiscoveryRunRepository:
 
         # Повтор одного источника не должен стирать статусы остальных источников
         for row in rows:
-            sources.setdefault(row["source"], {
+            sources[row["source"]] = {
                 "ok": row["status"] == "success",
                 "message": row["error_msg"] or None,
                 "ms": row["duration_ms"],
-            })
+            }
 
-        return (rows[0]["run_id"] if rows else None), sources
+        return max((row["run_id"] for row in rows), default=None), sources

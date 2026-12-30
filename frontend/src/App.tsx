@@ -180,7 +180,7 @@ export default function App() {
       `}</style>
 
       <nav style={{ display: 'flex', alignItems: 'center', gap: 6, height: 44, flexShrink: 0, padding: '0 12px', borderBottom: `1px solid ${THEME.border}`, background: THEME.panel, color: THEME.text }}>
-        <span style={{ fontSize: 13, fontWeight: 700, letterSpacing: '0.12em', marginRight: 18, color: THEME.accent }}>LAIN //</span>
+        <span style={{ fontSize: 13, fontWeight: 700, letterSpacing: '0.12em', marginRight: 18, color: THEME.accent }}>NODIN //</span>
         {([['graph', 'Расследование'], ['board', 'Доска дел']] as const).map(([id, label]) => (
           <button key={id} onClick={() => setView(id)} aria-pressed={view === id}
             style={{ height: 32, padding: '0 12px', background: view === id ? THEME.raised : 'transparent', border: `1px solid ${view === id ? THEME.border : 'transparent'}`, borderBottomColor: view === id ? THEME.thread : 'transparent', color: view === id ? THEME.text : THEME.muted, font: `12px ${FONT}`, cursor: 'pointer' }}>
@@ -200,6 +200,7 @@ export default function App() {
             onDemo={loadDemo}
             status={status}
             sources={sources}
+            investigationStatus={raw?.meta?.investigationStatus}
             retrying={retrying}
             onRetry={(source) => void retry(source)}
             model={model}

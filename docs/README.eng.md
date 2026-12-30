@@ -1,6 +1,6 @@
 <div align="center">
   
-<img src="docs/assets/lain-banner.svg" alt="LAIN - Domain intelligence and investigations" width="100%">
+<img src="assets/nodin-banner.svg" alt="Nodin - Domain intelligence and investigations" width="100%">
   
 **A local OSINT workspace for investigating domains and mapping their infrastructure**
   
@@ -20,8 +20,8 @@ All you need is [Git](https://git-scm.com/downloads), [Docker with Docker Compos
 Start Docker, then run these three commands in a terminal
   
 ```bash
-git clone --branch features --single-branch https://github.com/sanyatrava/lain_graph.git
-cd lain_graph
+git clone --branch features --single-branch https://github.com/sanyatrava/lain_graph.git nodin
+cd nodin
 docker compose up -d --build
 ```
   
@@ -54,6 +54,8 @@ Want to explore the interface without querying a real domain? Click **Откры
 | Network intelligence | Inspect IPs, BGP prefixes, ASN, organizations and available registration contacts from [RIPEstat](https://stat.ripe.net/) |
 | Source status | Inspect source errors and retry individual supported sources |
   
+A case is completed only after DNS, mail, crt.sh and HTTP checks succeed - RIPEstat failures do not block completion
+
 Shared infrastructure or contact information is an investigative lead, not proof that domains have the same owner
   
 ## How it runs
@@ -87,7 +89,7 @@ Run these commands from the repository directory
   
 The default Compose settings work without a `.env` file
   
-To choose different database credentials on a fresh installation, copy [`.env.example`](.env.example) to `.env` and edit the three values before the first launch
+To choose different database credentials on a fresh installation, copy [`.env.example`](../.env.example) to `.env` and edit the three values before the first launch
   
 | Variable | Default |
 | :--- | :--- |
@@ -95,6 +97,8 @@ To choose different database credentials on a fresh installation, copy [`.env.ex
 | `POSTGRES_PASSWORD` | `postgres` |
 | `POSTGRES_DB` | `lain_graph` |
   
+The legacy database and Compose project name `lain_graph` remain unchanged to preserve saved cases when the directory is renamed - if you used a custom project name with `-p`, keep using it to access the existing volume
+
 PostgreSQL initializes its credentials when the volume is first created - editing `.env` later does not change credentials inside an existing database
   
 </details>
@@ -105,8 +109,8 @@ PostgreSQL initializes its credentials when the volume is first created - editin
 Before upgrading an existing installation, save a database backup while the services are running
   
 ```bash
-docker compose exec -T db sh -c 'pg_dump -Fc -U "$POSTGRES_USER" -d "$POSTGRES_DB" -f /tmp/lain_graph.dump'
-docker compose cp db:/tmp/lain_graph.dump ../lain_graph.dump
+docker compose exec -T db sh -c 'pg_dump -Fc -U "$POSTGRES_USER" -d "$POSTGRES_DB" -f /tmp/nodin.dump'
+docker compose cp db:/tmp/nodin.dump ../nodin.dump
 ```
   
 Keep the backup outside Git - it can contain your investigation data
@@ -128,7 +132,6 @@ The backend applies Alembic migrations on startup - older schema migrations can 
 - Check that Docker is running with `docker compose version` and `docker compose ps`
 - If the web interface does not load, make sure host ports `3000` and `8000` are free
 - If the interface loads but the case list fails, open [localhost:3000/api/investigations](http://localhost:3000/api/investigations) - an empty list is normal on a fresh installation, and backend logs show startup or database errors
-- If a build fails at `network: host`, check whether your Docker builder supports host networking - this is currently requested by both image builds
 - If a discovery request returns HTTP 504, check the backend logs and saved cases before starting it again - Nginx has a default 60-second upstream read timeout and public sources can take longer
 - For migration or database errors, inspect `docker compose logs backend db` and preserve the existing volume
   
@@ -137,6 +140,8 @@ Do not use `docker compose down -v` as a routine fix - it deletes the database v
 </details>
   
 > [!IMPORTANT]
-> LAIN is currently intended for trusted local use - the default configuration publishes ports 3000 and 8000 on host network interfaces and does not provide application authentication
+> Nodin is currently intended for trusted local use - the default configuration binds ports 3000 and 8000 to 127.0.0.1, leaves PostgreSQL unpublished and does not provide application authentication
+>
+> Use Docker Engine 28 or newer - earlier versions have a known issue with localhost-published ports being reachable from other hosts on the same local network
 >
 > Do not expose it directly to the Internet, and investigate only systems you are authorized to inspect

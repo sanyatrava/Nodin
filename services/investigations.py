@@ -1,6 +1,6 @@
 from typing import Any
 
-from services.errors import InvestigationAlreadyExists, InvestigationNotFound
+from services.errors import InvestigationNotFound
 from services.repository.uow import UnitOfWork
 from services.service import investigate_domain
 
@@ -36,10 +36,6 @@ def _mark_roots(graph: dict[str, Any], investigations: list[dict[str, Any]]) -> 
 
 
 async def start_investigation(domain: str) -> dict[str, Any]:
-    async with UnitOfWork() as uow:
-        if await uow.investigation.exists_by_domain(domain):
-            raise InvestigationAlreadyExists(f"Расследование для {domain} уже существует, открой его из списка")
-
     return await investigate_domain(domain)
 
 
@@ -60,6 +56,7 @@ async def get_investigation(investigation_id: int) -> dict[str, Any]:
         "meta": {
             "investigation_id": investigation_id,
             "investigation": investigation,
+            "investigation_status": investigation["status"],
             "run_id": run_id,
             "sources": sources,
             "source": "DataBase",
@@ -82,6 +79,7 @@ async def get_network(active_id: int | None = None) -> dict[str, Any]:
             run_id, sources = await uow.discovery.latest_sources(active_id)
 
     _mark_roots(graph, investigations)
+    active = next((item for item in investigations if item["id"] == active_id), None)
 
     cases = [
         {
@@ -96,6 +94,7 @@ async def get_network(active_id: int | None = None) -> dict[str, Any]:
         "meta": {
             "investigation_id": active_id,
             "network": True,
+            "investigation_status": active["status"] if active else None,
             "cases": cases,
             "run_id": run_id,
             "sources": sources,

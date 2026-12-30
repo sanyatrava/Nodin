@@ -8,6 +8,7 @@ from services.crtsh import discover_subdomains
 from services.dns_records import discover_dns
 from services.graph import GraphBuilder, _add_subdomains_to_graph, build_dns_graph
 from services.investigations import require_investigation
+from services.investigation_status import calculate_investigation_status
 from services.ip_info import build_ip_graph, enrich_ips
 from services.mail import discover_mail
 from services.repository.uow import UnitOfWork
@@ -45,33 +46,24 @@ async def _retry_mail(domain: str) -> tuple[GraphBuilder, dict[str, Any]]:
     started = time.perf_counter()
     data = await discover_mail(domain)
     graph = build_dns_graph(domain, {}, data, {})
-    return graph, _status(True, started)
+    errors = data.get("errors", {})
+    return graph, _status(not bool(errors), started, "; ".join(errors.values()) or None)
 
 
-async def _retry_certificates(
-    domain: str,
-    source: Source,
-) -> tuple[GraphBuilder, dict[str, Any], dict[str, Any] | None]:
+async def _retry_certificates(domain: str) -> tuple[GraphBuilder, dict[str, Any]]:
     started = time.perf_counter()
     subdomains = await discover_subdomains(domain)
     certificate_status = subdomains.get("source", _status(True, started))
     graph = GraphBuilder()
 
-    # HTTP-проверке нужен список поддоменов из crt.sh
-    # Если получить список не смогли, проверка HTTP тоже не считается успешной
-    if not certificate_status["ok"]:
-        failed = certificate_status if source == Source.CERTIFICATES else _status(
-            False, started, "Не удалось получить поддомены из crt.sh"
-        )
-        return graph, failed, None
+    # Даже при частичной ошибке сохраняем уже найденные поддомены
+    if certificate_status["ok"] or subdomains.get("resolved") or subdomains.get("unresolved"):
+        graph.add_node(domain, domain, "root")
+        _add_subdomains_to_graph(graph, domain, subdomains)
 
-    graph.add_node(domain, domain, "root")
-    _add_subdomains_to_graph(graph, domain, subdomains)
+    # HTTP зависит от crt.sh - записываем оба результата, а не только запрошенный источник
     probe_status = await _enrich_with_http_probe(graph, domain, subdomains)
-
-    if source == Source.HTTP:
-        return graph, probe_status, None
-    return graph, certificate_status, probe_status
+    return graph, {Source.CERTIFICATES.value: certificate_status, Source.HTTP.value: probe_status}
 
 
 async def _retry_ripe(nodes: list[dict[str, Any]]) -> tuple[GraphBuilder, dict[str, Any]]:
@@ -79,12 +71,12 @@ async def _retry_ripe(nodes: list[dict[str, Any]]) -> tuple[GraphBuilder, dict[s
     graph = GraphBuilder()
 
     for node in nodes:
+        if node["group"] != "ip":
+            continue
         graph.add_node(
             node["id"],
             node["label"],
             node["group"],
-            title=node.get("title"),
-            details=node.get("details"),
         )
 
     ips = [node["id"] for node in nodes if node["group"] == "ip"]
@@ -106,22 +98,27 @@ async def retry_source(investigation_id: int, source: Source) -> dict[str, Any]:
     domain = investigation["root_entity_value"]
     started = time.perf_counter()
     started_at = datetime.now(timezone.utc).replace(tzinfo=None)
-    probe = None
 
     # Здесь выполняются внешние запросы, сессия БД уже закрыта
     try:
         if source == Source.DNS:
             graph, source_status = await _retry_dns(domain)
+            sources = {source.value: source_status}
         elif source == Source.MAIL:
             graph, source_status = await _retry_mail(domain)
+            sources = {source.value: source_status}
         elif source in (Source.CERTIFICATES, Source.HTTP):
-            graph, source_status, probe = await _retry_certificates(domain, source)
+            graph, sources = await _retry_certificates(domain)
         else:
             graph, source_status = await _retry_ripe(nodes)
+            sources = {source.value: source_status}
     except Exception:
         logger.exception("Ошибка сбора источника %s для дела %s", source, investigation_id)
         graph = GraphBuilder()
-        source_status = _status(False, started, "Источник не ответил или вернул ошибку")
+        failed = _status(False, started, "Источник не ответил или вернул ошибку")
+        sources = {source.value: failed}
+        if source in (Source.CERTIFICATES, Source.HTTP):
+            sources = {Source.CERTIFICATES.value: failed, Source.HTTP.value: failed}
 
     async with UnitOfWork() as uow:
         # Пока шёл внешний запрос, дело могли удалить
@@ -133,19 +130,21 @@ async def retry_source(investigation_id: int, source: Source) -> dict[str, Any]:
             await uow.investigation.attach_entities(investigation_id, list(mapping.values()), current["root_entity_id"])
             await uow.relationships.insert_links(graph.links, mapping, investigation_id)
 
-        sources = {source.value: source_status}
-        if probe is not None:
-            sources[Source.HTTP.value] = probe
-
         # Сохраняем статус даже при отказе внешнего источника
         run_id = await uow.discovery.create_run(investigation_id, started_at=started_at)
         await uow.discovery.insert_source_results(run_id, sources)
-        await uow.investigation.touch(investigation_id)
+        # Статус считаем из БД под блокировкой дела, с учётом прошлых попыток
+        _, latest = await uow.discovery.latest_sources(investigation_id)
+        investigation_status = calculate_investigation_status(latest)
+        await uow.investigation.set_status(investigation_id, investigation_status)
         await uow.commit()
 
     return {
         "nodes": graph.nodes,
         "links": graph.links,
-        "data": source_status,
-        "probe": probe,
+        "data": sources[source.value],
+        "probe": sources.get(Source.HTTP.value) if source == Source.CERTIFICATES else None,
+        "investigation_status": investigation_status,
+        "run_id": run_id,
+        "sources": latest,
     }

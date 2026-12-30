@@ -9,7 +9,7 @@ from config import config
 
 
 
-engine = create_async_engine(config.database.url, echo=False, pool_size=10, max_overflow=20)
+engine = create_async_engine(config.database.url, echo=False, pool_pre_ping=True, pool_size=10, max_overflow=20)
 
 async_session_maker = async_sessionmaker(
     bind=engine,

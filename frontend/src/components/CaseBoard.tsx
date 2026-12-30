@@ -26,6 +26,7 @@ const button: React.CSSProperties = {
 };
 
 const STATUS: Record<string, { label: string; color: string }> = {
+  incomplete: { label: 'не завершено', color: '#f0b86f' },
   completed: { label: 'завершено', color: '#67d6a0' },
   done: { label: 'завершено', color: '#67d6a0' },
   running: { label: 'в процессе', color: '#f2c94c' },

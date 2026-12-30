@@ -71,7 +71,7 @@ export function useGraphData() {
           try {
             const network = await fetchInvestigationNetwork(data.meta.investigationId, ctrl.signal);
             if (network.nodes.some((n) => n.caseIds?.includes(data.meta!.investigationId!))) {
-              graph = { ...network, meta: { ...data.meta, ...network.meta, sources: data.meta.sources, runId: data.meta.runId } };
+              graph = { ...network, meta: { ...data.meta, ...network.meta } };
             }
           } catch {
             /* новое расследование уже сохранено, можно показать его локальный граф */
@@ -146,7 +146,12 @@ export function useGraphData() {
       if (retryRef.current.get(source) !== ctrl) return;
       const ms = Math.round(performance.now() - t0);
       const message = describeError(e, timedOut, RETRY_TIMEOUT_MS / 1000);
-      setRaw((prev) => (prev ? withSourceStatus(prev, source, { ok: false, message, ms }) : prev));
+      // Ошибка доставки ответа не означает, что источник на сервере завершился ошибкой
+      setRaw((prev) => (prev ? withSourceStatus(prev, source, {
+        ok: prev.meta?.sources[source]?.ok ?? false,
+        message: `Не получен ответ API: ${message}`,
+        ms,
+      }) : prev));
     } finally {
       window.clearTimeout(timer);
       if (retryRef.current.get(source) === ctrl) {

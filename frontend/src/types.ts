@@ -44,6 +44,7 @@ export interface GraphMeta {
   sources: Record<string, SourceStatus>;
   counts?: { entities: number; relationships: number; ips: number };
   investigationId?: number;
+  investigationStatus?: string;
   runId?: number;
   cases?: SavedCase[];
 }
@@ -62,6 +63,9 @@ export interface GraphPatch {
   probe?: SourceStatus;
   /** Статус самого повторённого источника */
   status?: SourceStatus;
+  investigationStatus?: string;
+  sources?: Record<string, SourceStatus>;
+  runId?: number;
 }
 
 /* ───────────── Модель графа ───────────── */

@@ -106,7 +106,8 @@ export function normalizeMeta(meta: unknown): GraphMeta | undefined {
       ips: typeof c.ips === 'number' ? c.ips : 0,
     };
   }
-  return { sources, counts, investigationId, runId, cases: normalizeCases(meta.cases) };
+  const investigationStatus = typeof meta.investigation_status === 'string' ? meta.investigation_status : undefined;
+  return { sources, counts, investigationId, runId, investigationStatus, cases: normalizeCases(meta.cases) };
 }
 
 export function describeError(e: unknown, timedOut: boolean, timeoutSec: number): string {
@@ -161,6 +162,9 @@ export async function retrySource(
     nodes: normalizeNodes(body.nodes),
     links: normalizeLinks(body.links),
     status: normalizeStatus(body.data) ?? undefined,
-    probe: source === 'crt.sh' ? normalizeStatus(body.probe) ?? undefined : undefined,
+    probe: normalizeStatus(body.probe) ?? undefined,
+    investigationStatus: typeof body.investigation_status === 'string' ? body.investigation_status : undefined,
+    runId: typeof body.run_id === 'number' ? body.run_id : undefined,
+    sources: isRec(body.sources) ? normalizeMeta({ sources: body.sources })?.sources : undefined,
   };
 }

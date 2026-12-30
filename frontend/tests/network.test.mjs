@@ -185,3 +185,32 @@ test('Физика сохраняет структуру и центральну
     scene.clear();
   }
 });
+
+test('Пустой успешный ответ crt.sh не переводит дело в ошибку', async () => {
+  const { applyRetry } = await server.ssrLoadModule('/src/graph/mergeGraph.ts');
+  const raw = fixture();
+  const next = applyRetry(raw, 'crt.sh', {
+    nodes: [], links: [], status: { ok: true },
+    investigationStatus: 'completed', runId: 2,
+    sources: { 'crt.sh': { ok: true }, 'probe_http': { ok: true } },
+  }, 10, 'alpha.example');
+  assert.equal(next.meta.sources['crt.sh'].ok, true);
+  assert.equal(next.meta.investigationStatus, 'completed');
+  assert.equal(next.meta.cases[0].status, 'completed');
+});
+
+test('Запоздалый ответ повтора не перезаписывает новые статусы', async () => {
+  const { applyRetry } = await server.ssrLoadModule('/src/graph/mergeGraph.ts');
+  const raw = fixture();
+  const patch = {
+    nodes: [], links: [], investigationStatus: 'completed', runId: 4,
+    sources: { dns: { ok: true }, mail: { ok: true } },
+  };
+  const saved = applyRetry(raw, 'dns', patch, 10, 'alpha.example');
+  const older = applyRetry(saved, 'mail', {
+    ...patch, runId: 3, investigationStatus: 'incomplete', sources: { mail: { ok: false } },
+  }, 10, 'alpha.example');
+  assert.equal(older.meta.investigationStatus, 'completed');
+  assert.equal(older.meta.sources.mail.ok, true);
+  assert.equal(older.meta.runId, 4);
+});

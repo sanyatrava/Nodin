@@ -1,3 +1,4 @@
+from itertools import batched
 from typing import Any
 
 from sqlalchemy import delete, func, select, update
@@ -47,7 +48,7 @@ class InvestigationRepository:
             .outerjoin(counts, counts.c.investigation_id == Investigation.id)
         )
 
-    async def create(self, root_entity_id: int, status: str = "completed") -> int:
+    async def create(self, root_entity_id: int, status: str = "incomplete") -> int:
         """Создаёт новое дело, не перезаписывая уже существующее"""
         stmt = (
             pg_insert(Investigation)
@@ -58,8 +59,7 @@ class InvestigationRepository:
         result = await self.session.execute(stmt)
         investigation_id = result.scalar_one_or_none()
 
-        # Даже если два запроса одновременно прошли проверку в сервисе,
-        # ограничение UNIQUE в базе пропустит только одну вставку
+        # При одновременных запросах UNIQUE в базе пропустит только одну вставку
         if investigation_id is None:
             raise InvestigationAlreadyExists("Расследование для этого домена уже существует")
 
@@ -82,15 +82,6 @@ class InvestigationRepository:
         row = result.mappings().one_or_none()
         return dict(row) if row is not None else None
 
-    async def exists_by_domain(self, domain: str) -> bool:
-        stmt = (
-            select(Investigation.id)
-            .join(Entity, Entity.id == Investigation.root_entity_id)
-            .where(Entity.value == domain)
-        )
-        result = await self.session.execute(stmt)
-        return result.scalar_one_or_none() is not None
-
     async def update(self, investigation_id: int, changes: dict[str, Any]) -> None:
         """Обновляет только разрешённые поля дела, без смены корневой сущности"""
         values = {key: changes[key] for key in ("title", "notes") if key in changes}
@@ -101,12 +92,12 @@ class InvestigationRepository:
         )
         await self.session.execute(stmt)
 
-    async def touch(self, investigation_id: int) -> None:
-        """Обновляет время изменения дела после повторного сбора данных"""
+    async def set_status(self, investigation_id: int, status: str) -> None:
+        """Обновляет статус и время изменения дела в той же транзакции, что и результаты"""
         stmt = (
             update(Investigation)
             .where(Investigation.id == investigation_id)
-            .values(updated_at=func.now())
+            .values(status=status, updated_at=func.now())
         )
         await self.session.execute(stmt)
 
@@ -136,15 +127,16 @@ class InvestigationRepository:
                 "entity_id": entity_id,
                 "is_root": entity_id == root_entity_id,
             }
-            for entity_id in set(entity_ids)
+            for entity_id in sorted(set(entity_ids))
         ]
 
-        stmt = (
-            pg_insert(InvestigationEntity)
-            .values(rows)
-            .on_conflict_do_nothing(constraint="uq_inv_entity")
-        )
-        await self.session.execute(stmt)
+        for batch in batched(rows, 1000):
+            stmt = (
+                pg_insert(InvestigationEntity)
+                .values(list(batch))
+                .on_conflict_do_nothing(constraint="uq_inv_entity")
+            )
+            await self.session.execute(stmt)
 
     async def get_graph(self, investigation_id: int | None = None) -> dict[str, Any]:
         """

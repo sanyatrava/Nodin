@@ -140,8 +140,8 @@ async def probe_subdomains(domains: list[str], concurrency: int = 40) -> dict[st
 
         need_http = []
         for res in https_res:
-            if not isinstance(res, dict):
-                continue
+            if isinstance(res, BaseException):
+                raise res
             dom = res["domain"]
             results_map[dom] = res
             # Если HTTPS не ответил, то пробуем обычный HTTP
@@ -153,7 +153,9 @@ async def probe_subdomains(domains: list[str], concurrency: int = 40) -> dict[st
             http_tasks = [_check_single_url(f"http://{d}", d, session, sem) for d in need_http]
             http_res = await asyncio.gather(*http_tasks, return_exceptions=True)
             for res in http_res:
-                if isinstance(res, dict) and res["access"] == "public":
+                if isinstance(res, BaseException):
+                    raise res
+                if res["access"] == "public":
                     results_map[res["domain"]] = res
 
     return results_map
