@@ -1,6 +1,6 @@
 import { useCallback, useRef, useState } from 'react';
 import { describeError, retrySource } from '../api';
-import { buildDemo, buildDemoRetry, DEMO_DOMAIN } from '../demo';
+import { applyDemoRetry, buildDemo, buildDemoRetry, DEMO_DOMAIN, selectDemoCase } from '../demo';
 import { applyRetry, withSourceStatus } from '../graph/mergeGraph';
 import { fetchInvestigationNetwork, startInvestigation } from '../investigations';
 import type { InvestigationItem } from '../investigations';
@@ -28,6 +28,7 @@ export function useGraphData() {
   const abortRef = useRef<AbortController | null>(null);
   const retryRef = useRef(new Map<string, AbortController>());
   const demoRef = useRef(false);
+  const [isDemo, setIsDemo] = useState(false);
   const domainRef = useRef('');
   const rawRef = useRef<RawGraph | null>(null);
   rawRef.current = raw;
@@ -38,6 +39,7 @@ export function useGraphData() {
     retryRef.current.clear();
     setRetrying(new Set());
     demoRef.current = isDemo;
+    setIsDemo(isDemo);
     setRaw(data);
     setDomain(forDomain);
     setGraphKey((k) => k + 1);
@@ -47,6 +49,7 @@ export function useGraphData() {
 
   const loadDemo = useCallback(() => {
     abortRef.current?.abort();
+    abortRef.current = null;
     const data = buildDemo();
     replaceGraph(data, DEMO_DOMAIN, true);
     setStatus({ kind: 'ok', ms: 0, nodes: data.nodes.length, at: now() });
@@ -95,8 +98,16 @@ export function useGraphData() {
   );
 
   const openInvestigation = useCallback(
-    async (item: InvestigationItem): Promise<{ ok: boolean; message?: string }> => {
+    async (item: InvestigationItem, demo = false): Promise<{ ok: boolean; message?: string }> => {
       abortRef.current?.abort();
+      if (demo) {
+        abortRef.current = null;
+        const base = demoRef.current && rawRef.current ? rawRef.current : buildDemo();
+        const data = selectDemoCase(base, item.id);
+        replaceGraph(data, item.domain, true);
+        setStatus({ kind: 'ok', ms: 0, nodes: data.nodes.length, at: now() });
+        return { ok: true };
+      }
       const ctrl = new AbortController();
       abortRef.current = ctrl;
       try {
@@ -137,11 +148,11 @@ export function useGraphData() {
 
     try {
       const patch = demoRef.current
-        ? await buildDemoRetry(source)
+        ? await buildDemoRetry(source, protectedId)
         : await retrySource(source, base.meta?.investigationId, ctrl.signal);
       if (retryRef.current.get(source) !== ctrl) return;
       const ms = Math.round(performance.now() - t0);
-      setRaw((prev) => (prev ? applyRetry(prev, source, patch, ms, protectedId) : prev));
+      setRaw((prev) => (prev ? (demoRef.current ? applyDemoRetry(prev, source, patch, ms, protectedId) : applyRetry(prev, source, patch, ms, protectedId)) : prev));
     } catch (e) {
       if (retryRef.current.get(source) !== ctrl) return;
       const ms = Math.round(performance.now() - t0);
@@ -165,5 +176,5 @@ export function useGraphData() {
     }
   }, []);
 
-  return { raw, graphKey, domain, status, retrying, start, loadDemo, cancel, retry, openInvestigation };
+  return { raw, graphKey, domain, status, retrying, isDemo, start, loadDemo, cancel, retry, openInvestigation };
 }

@@ -65,7 +65,7 @@ export function RightPanel({ model, visible, selectedId, onPick, onHide, onRevea
             Нажми на узел в графе или выбери его в списке слева - здесь будут свойства и связи
             <br />
             <br />
-            Повторное нажатие на узел скроет подсветку связей и подсказку
+            Повторный клик снимает подсветку
           </div>
         ) : (
           <>
@@ -121,7 +121,7 @@ export function RightPanel({ model, visible, selectedId, onPick, onHide, onRevea
             )}
 
             <div style={sectionTitle}>Свойства</div>
-            <div style={{ border: `1px solid ${THEME.border}`, borderRadius: 9, overflow: 'hidden' }}>
+            <div style={{ border: `1px solid ${THEME.border}`, borderRadius: 3, overflow: 'hidden' }}>
               {rows.map(([k, v], i) => (
                 <div
                   key={`${k}-${i}`}
@@ -160,7 +160,7 @@ export function RightPanel({ model, visible, selectedId, onPick, onHide, onRevea
                       alignItems: 'center',
                       gap: 8,
                       padding: '6px 9px',
-                      borderRadius: 8,
+                      borderRadius: 3,
                       border: `1px solid ${THEME.border}`,
                       background: THEME.raised,
                       color: other.shared ? THEME.thread : hidden ? THEME.muted : THEME.text,

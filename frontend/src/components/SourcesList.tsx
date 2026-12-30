@@ -22,7 +22,7 @@ function fmtMs(ms?: number): string {
 
 /** Источники данных: по упавшему можно нажать и повторить только его */
 export function SourcesList({ sources, investigationStatus, retrying, onRetry }: Props) {
-  const [open, setOpen] = useState(true);
+  const [open, setOpen] = useState(false);
   // У прерванного дела может не быть сохранённых результатов - их тоже можно повторить
   const ids = [...new Set([
     ...Object.keys(sources),
@@ -37,6 +37,7 @@ export function SourcesList({ sources, investigationStatus, retrying, onRetry }:
     <div style={{ padding: '10px 12px 4px', fontFamily: FONT }}>
       <button
         onClick={() => setOpen((v) => !v)}
+        aria-expanded={open}
         style={{
           width: '100%',
           display: 'flex',
@@ -82,7 +83,7 @@ export function SourcesList({ sources, investigationStatus, retrying, onRetry }:
               alignItems: 'flex-start',
               gap: 10,
               padding: '9px 10px',
-              borderRadius: 10,
+              borderRadius: 3,
               textAlign: 'left',
               width: '100%',
               fontFamily: FONT,
@@ -129,7 +130,7 @@ export function SourcesList({ sources, investigationStatus, retrying, onRetry }:
                       gap: 5,
                       flexShrink: 0,
                       padding: '4px 9px',
-                      borderRadius: 7,
+                      borderRadius: 3,
                       fontSize: 11.5,
                       fontWeight: 600,
                       color: THEME.accent,

@@ -10,8 +10,9 @@ import { Icon } from './Icon';
 interface Props {
   visible: boolean;
   currentId?: number;
+  demoGraph: RawGraph | null;
   onNew: () => void;
-  onOpen: (item: SavedCase, evidence?: string) => Promise<boolean>;
+  onOpen: (item: SavedCase, evidence?: string, demo?: boolean) => Promise<boolean>;
 }
 
 const CARD_W = 248;
@@ -40,8 +41,11 @@ function date(iso?: string): string {
   return Number.isNaN(d.getTime()) ? iso : d.toLocaleDateString('ru-RU');
 }
 
-export function CaseBoard({ visible, currentId, onNew, onOpen }: Props) {
+export function CaseBoard({ visible, currentId, demoGraph, onNew, onOpen }: Props) {
   const [raw, setRaw] = useState<RawGraph | null>(null);
+  const [showDemo, setShowDemo] = useState(true);
+  const activeDemo = !!demoGraph && showDemo;
+  const activeId = activeDemo || !demoGraph ? currentId : undefined;
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [revision, setRevision] = useState(0);
@@ -56,6 +60,7 @@ export function CaseBoard({ visible, currentId, onNew, onOpen }: Props) {
   const [zoom, setZoom] = useState(1);
 
   useEffect(() => {
+    if (!visible || activeDemo) return;
     const ctrl = new AbortController();
     setLoading(true);
     setError(null);
@@ -69,7 +74,15 @@ export function CaseBoard({ visible, currentId, onNew, onOpen }: Props) {
       if (!ctrl.signal.aborted) setLoading(false);
     });
     return () => ctrl.abort();
-  }, [revision]);
+  }, [revision, visible, activeDemo]);
+
+  useEffect(() => {
+    if (demoGraph) setShowDemo(true);
+  }, [!!demoGraph]);
+
+  useEffect(() => {
+    if (visible) { setSelected(activeId ?? null); setPair(null); }
+  }, [visible, activeDemo, activeId]);
 
   useEffect(() => {
     const el = viewport.current;
@@ -80,9 +93,10 @@ export function CaseBoard({ visible, currentId, onNew, onOpen }: Props) {
     return () => ro.disconnect();
   }, []);
 
-  const network = useMemo(() => raw ? addOwnershipNodes(raw) : null, [raw]);
+  const source = activeDemo ? demoGraph : raw;
+  const network = useMemo(() => source ? addOwnershipNodes(source) : null, [source]);
   const { connections, shared } = useMemo(() => network ? correlate(network) : { connections: [], shared: new Map<string, number[]>() }, [network]);
-  const cases = useMemo(() => orderCases(network?.meta?.cases ?? [], connections, currentId), [network, connections, currentId]);
+  const cases = useMemo(() => orderCases(network?.meta?.cases ?? [], connections, activeId), [network, connections, activeId]);
   const byId = useMemo(() => new Map(cases.map((c) => [c.id, c])), [cases]);
   const nodes = useMemo(() => new Map(network?.nodes.map((n) => [n.id, n]) ?? []), [network]);
   const found = query.trim().toLowerCase();
@@ -107,13 +121,13 @@ export function CaseBoard({ visible, currentId, onNew, onOpen }: Props) {
 
   const open = async (item: SavedCase, evidence?: string) => {
     setOpening(true);
-    try { await onOpen(item, evidence); }
+    try { await onOpen(item, evidence, activeDemo); }
     finally { setOpening(false); }
   };
 
   const onPointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
     const target = event.target as Element | null;
-    if (target?.closest('button, input, summary, details')) return;
+    if (target?.closest('button, input, summary, details, [data-thread]')) return;
     const el = viewport.current;
     if (!el) return;
     drag.current = { x: event.clientX, y: event.clientY, panX: pan.x, panY: pan.y, moved: false };
@@ -128,7 +142,8 @@ export function CaseBoard({ visible, currentId, onNew, onOpen }: Props) {
     if (start.moved) setPan({ x: start.panX + dx, y: start.panY + dy });
   };
   const onPointerUp = (event: React.PointerEvent<HTMLDivElement>) => {
-    viewport.current?.releasePointerCapture(event.pointerId);
+    if (!drag.current) return;
+    if (viewport.current?.hasPointerCapture(event.pointerId)) viewport.current.releasePointerCapture(event.pointerId);
     window.setTimeout(() => { drag.current = null; }, 0);
   };
   const onWheel = (event: React.WheelEvent<HTMLDivElement>) => {
@@ -143,24 +158,25 @@ export function CaseBoard({ visible, currentId, onNew, onOpen }: Props) {
         <div style={{ flex: '1 1 200px' }}>
           <div style={{ fontSize: 17, fontWeight: 700 }}>Доска дел</div>
           <div style={{ color: THEME.muted, fontSize: 11, marginTop: 6 }}>
-            {cases.length} дел / <span style={{ color: THEME.thread }}>{connections.length} связей</span> / {shared.size} общих сущностей
+            {cases.length} дел / <span style={{ color: THEME.thread }}>{connections.length} связей</span> / {shared.size} общих сущностей {activeDemo && <span style={{ color: THEME.accent }}>/ DEMO</span>}
           </div>
         </div>
         <input aria-label="Поиск по делам" placeholder="фильтр по домену" value={query} onChange={(e) => setQuery(e.target.value)}
           style={{ ...button, cursor: 'text', width: 185, background: THEME.bg }} />
-        <button style={button} onClick={() => setRevision((n) => n + 1)} disabled={loading} title="Обновить доску">
+        {demoGraph && <button style={{ ...button, color: THEME.accent }} onClick={() => setShowDemo((v) => !v)}>{activeDemo ? '[ Сохранённые дела ]' : '[ Демо-дела ]'}</button>}
+        {!activeDemo && <button style={button} onClick={() => setRevision((n) => n + 1)} disabled={loading} title="Обновить доску">
           <Icon name="refresh" size={13} spin={loading} /> {loading ? 'Загрузка' : 'Обновить'}
-        </button>
+        </button>}
         <button style={{ ...button, color: THEME.accent, borderColor: THEME.accent }} onClick={onNew}>[+] Новое дело</button>
       </div>
 
-      {error && <div role="alert" style={{ padding: '10px 22px', color: THEME.thread, fontSize: 12 }}>{error}</div>}
+      {!activeDemo && error && <div role="alert" style={{ padding: '10px 22px', color: THEME.thread, fontSize: 12 }}>{error}</div>}
       <div style={{ flex: 1, minHeight: 0, display: 'flex' }}>
         <div ref={viewport} onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onWheel={onWheel} style={{ flex: 1, minWidth: 0, overflow: 'hidden', cursor: 'grab', userSelect: 'none', backgroundImage: 'radial-gradient(#29333c 0.8px, transparent 0.8px)', backgroundSize: '22px 22px' }}>
           <div style={{ position: 'sticky', top: 0, zIndex: 4, padding: '9px 16px', color: THEME.muted, background: '#0b0f13e8', fontSize: 11, borderBottom: `1px solid ${THEME.border}` }}>
             <span style={{ color: THEME.thread }}>●--------●</span> Общая сущность / выбери карточку или нить
           </div>
-          {!loading && !error && !shown.length && <div style={{ padding: 32, color: THEME.muted, fontSize: 13 }}>{found ? 'Нет совпадений по фильтру' : 'Нет сохранённых дел'}</div>}
+          {(activeDemo || (!loading && !error)) && !shown.length && <div style={{ padding: 32, color: THEME.muted, fontSize: 13 }}>{found ? 'Нет совпадений по фильтру' : 'Нет сохранённых дел'}</div>}
           <div style={{ position: 'relative', width: '100%', height: '100%', minWidth: boardW, minHeight: boardH }}><div style={{ position: 'absolute', left: pan.x, top: pan.y, width: boardW, height: boardH, transform: 'scale(' + zoom + ')', transformOrigin: '0 0' }}>
             <svg width={boardW} height={boardH} style={{ position: 'absolute', inset: 0, overflow: 'visible' }} aria-label="Связи между делами">
               {connections.map((c) => {
@@ -187,7 +203,7 @@ export function CaseBoard({ visible, currentId, onNew, onOpen }: Props) {
                   setPair(first === c.a ? c.b : c.a);
                 };
                 return (
-                  <g key={`${c.a}:${c.b}`} style={{ cursor: 'pointer' }} onClick={activate}>
+                  <g data-thread key={`${c.a}:${c.b}`} style={{ cursor: 'pointer' }} onClick={activate}>
                     <title>{byId.get(c.a)?.domain} / {byId.get(c.b)?.domain}: {c.evidence.length} общих сущностей</title>
                     <path d={path} fill="none" stroke="transparent" strokeWidth="14" />
                     <path d={path} fill="none" stroke={THEME.thread} strokeWidth={active ? 2.8 : 1.5} opacity={selected === null || active ? 0.9 : 0.24} />
@@ -218,7 +234,7 @@ export function CaseBoard({ visible, currentId, onNew, onOpen }: Props) {
                   </span>
                   <span style={{ display: 'block', fontWeight: 700, fontSize: 14, marginTop: 10, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{c.domain}</span>
                   <span style={{ display: 'block', marginTop: 7, fontSize: 11, color: THEME.muted }}>{date(c.updatedAt ?? c.createdAt)} / {c.entities ?? 0} узлов</span>
-                  <span style={{ display: 'block', marginTop: 9, fontSize: 11, color: linked ? THEME.thread : THEME.dim }}>[{linked ? '+' : '-'}] {linked} связанных дел {c.id === currentId && <span style={{ color: THEME.accent }}>/ открыто</span>}</span>
+                  <span style={{ display: 'block', marginTop: 9, fontSize: 11, color: linked ? THEME.thread : THEME.dim }}>[{linked ? '+' : '-'}] {linked} связанных дел {c.id === activeId && <span style={{ color: THEME.accent }}>/ открыто</span>}</span>
                 </button>
               );
             })}

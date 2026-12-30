@@ -27,7 +27,7 @@ export function LeftPanel(p: Props) {
     <div style={{ display: 'flex', flexDirection: 'column', height: '100%', color: THEME.text, fontFamily: FONT }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '12px 14px', borderBottom: `1px solid ${THEME.border}` }}>
         <div style={{ flex: 1 }}>
-          <div style={{ color: THEME.accent, fontSize: 11, letterSpacing: '0.14em' }}>N O D I N // CASES</div>
+          <div style={{ color: THEME.accent, fontSize: 11, letterSpacing: '0.14em' }}>// WORKSPACE</div>
           <div style={{ marginTop: 4, color: THEME.text, fontSize: 14, fontWeight: 700 }}>Расследования</div>
         </div>
         <button
