@@ -1,25 +1,40 @@
 # Бэкенд Nodin
 
+[К README](../README.md)
+
 ## Как устроен код
 
-```text
-HTTP request
-    |
-    v
-backend/main.py             - приложение FastAPI и обработчики ошибок
-backend/investigation.py    - API маршруты, параметры, HTTP статусы
-backend/schemas.py          - Pydantic схемы запроса и ответа
-    |
-    v
-services/investigations.py  - сценарии CRUD и получение графа
-services/retry.py           - повтор одного источника
-services/service.py         - существующий сценарий полного сбора данных
-    |
-    v
-UnitOfWork                  - одна сессия и общая транзакция
-    |
-    v
-Repository                  - SQL запросы к PostgreSQL
+```mermaid
+flowchart TD
+    http["HTTP request"]
+    subgraph transport["HTTP-слой"]
+        app["backend/main.py<br/>FastAPI · обработчики ошибок"]
+        router["backend/investigation.py<br/>CRUD · network · retry"]
+        schemas["backend/schemas.py<br/>Pydantic"]
+        app --> router
+        schemas -.-> router
+    end
+    subgraph business["Сервисный слой"]
+        cases["services/investigations.py<br/>CRUD · общий граф"]
+        discovery["services/service.py<br/>полный сбор"]
+        retry["services/retry.py<br/>повтор источника"]
+        cases --> discovery
+    end
+    subgraph persistence["Хранение"]
+        uow["UnitOfWork<br/>единая AsyncSession"]
+        repositories["Repositories<br/>entity · investigation · discovery · relationships"]
+        db[("PostgreSQL")]
+        uow --> repositories --> db
+    end
+    sources["DNS · Mail · crt.sh<br/>HTTP · RIPEstat"]
+    http --> app
+    router --> cases
+    router --> retry
+    cases --> uow
+    discovery --> uow
+    retry --> uow
+    discovery <-->|"вне транзакции"| sources
+    retry <-->|"вне транзакции"| sources
 ```
 
 Роутер не строит SQL запросы и не выполняет бизнес-логику - он принимает валидированные параметры и вызывает сервис
@@ -40,6 +55,52 @@ Repository                  - SQL запросы к PostgreSQL
 Массовый UPSERT разбит на порции по 1000 записей внутри одной транзакции - при повторном сборе новые свойства сущности дополняют уже сохранённые, а не стирают их
 
 Сбор данных из внешних источников выполняется вне открытой транзакции
+
+### Как создаётся расследование
+
+```mermaid
+sequenceDiagram
+    actor UI as Клиент
+    participant API as FastAPI
+    participant S as Investigation service
+    participant DB as PostgreSQL
+    participant EXT as Внешние источники
+
+    UI->>API: POST /api/investigations
+    API->>S: Валидированный домен
+    S->>DB: Резервирование домена и дела (UNIQUE)
+    alt Дубликат
+        DB-->>S: Конфликт
+        S-->>API: InvestigationAlreadyExists
+        API-->>UI: 409 Conflict
+    else Новое дело
+        DB-->>S: COMMIT, id дела, incomplete
+        par Независимые источники
+            S->>EXT: DNS
+            EXT-->>S: DNS-результат
+        and Mail
+            S->>EXT: MX и SPF
+            EXT-->>S: Почтовые данные
+        and Certificate Transparency
+            S->>EXT: crt.sh
+            EXT-->>S: Список поддоменов
+        end
+        par Обогащение
+            S->>EXT: RIPEstat по IP
+            EXT-->>S: Префиксы и ASN
+        and HTTP-проверки
+            S->>EXT: Проверка найденных хостов
+            EXT-->>S: Результаты HTTP
+        end
+        S->>DB: Блокировка дела, UPSERT сущностей и рёбер
+        S->>DB: Сохранение запуска, результатов и статуса
+        DB-->>S: COMMIT
+        S-->>API: nodes, links, meta
+        API-->>UI: 201 Created
+    end
+```
+
+Внешние ошибки не требуют повторять весь сбор - если обязательный источник не ответил, `incomplete` позволяет вернуться к сохранённому делу и повторить его отдельно
 
 ## API
 
@@ -125,6 +186,71 @@ curl 'http://localhost:8000/api/investigations/network?active_id=1'
 ```bash
 curl -X DELETE http://localhost:8000/api/investigations/1
 ```
+
+## Модель данных
+
+```mermaid
+erDiagram
+    ENTITY ||--o| INVESTIGATIONS : root
+    ENTITY ||--o{ INVESTIGATION_ENTITY : member
+    INVESTIGATIONS ||--o{ INVESTIGATION_ENTITY : contains
+    INVESTIGATIONS ||--o{ RELATIONSHIPS : owns
+    ENTITY ||--o{ RELATIONSHIPS : source
+    ENTITY ||--o{ RELATIONSHIPS : target
+    INVESTIGATIONS ||--o{ DISCOVERY_RUNS : runs
+    DISCOVERY_RUNS ||--o{ SOURCE_RESULTS : records
+
+    ENTITY {
+        int id PK
+        string type
+        string value UK
+        jsonb details
+    }
+    INVESTIGATIONS {
+        int id PK
+        int root_entity_id FK, UK
+        text title
+        text notes
+        string status
+    }
+    INVESTIGATION_ENTITY {
+        int id PK
+        int investigation_id FK
+        int entity_id FK
+        bool is_root
+    }
+    RELATIONSHIPS {
+        int id PK
+        int investigation_id FK
+        int source_id FK
+        int target_id FK
+        string type
+        jsonb meta_info
+    }
+    DISCOVERY_RUNS {
+        int id PK
+        int investigation_id FK
+        datetime started_at
+        datetime finished_at
+        string status
+    }
+    SOURCE_RESULTS {
+        int id PK
+        int discovery_run_id FK
+        string source
+        string status
+        int duration_ms
+        text error_msg
+    }
+```
+
+На схеме показаны основные поля таблиц, без служебных дат создания и обновления
+
+- `entity.value` - уникальный идентификатор сущности в общем реестре
+- `investigations.root_entity_id` - один корневой домен на одно дело
+- `investigation_entity` - уникальная пара `investigation_id, entity_id`
+- `relationships` - уникальное сочетание `source_id, target_id, investigation_id, type`
+- `discovery_runs` и `source_results` - история сборов и повторов, а не только текущий статус
 
 ## Почему сетевой граф работает
 
