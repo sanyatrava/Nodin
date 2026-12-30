@@ -1,5 +1,5 @@
 import { useCallback, useRef, useState } from 'react';
-import { describeError, fetchGraph, retrySource } from '../api';
+import { describeError, retrySource } from '../api';
 import { buildDemo, buildDemoRetry, DEMO_DOMAIN } from '../demo';
 import { applyRetry, withSourceStatus } from '../graph/mergeGraph';
 import { fetchInvestigationNetwork, startInvestigation } from '../investigations';
@@ -12,7 +12,6 @@ export type LoadStatus =
   | { kind: 'ok'; ms: number; nodes: number; at: string }
   | { kind: 'error'; message: string };
 
-const REQUEST_TIMEOUT_MS = 90_000;
 const RETRY_TIMEOUT_MS = 60_000;
 
 const now = () => new Date().toLocaleTimeString('ru-RU');
@@ -43,37 +42,6 @@ export function useGraphData() {
     setDomain(forDomain);
     setGraphKey((k) => k + 1);
   }, []);
-
-  /* ───── поиск домена ───── */
-  const load = useCallback(
-    async (input: string) => {
-      const d = input.trim().toLowerCase().replace(/\.$/, '');
-      if (!d) return;
-
-      abortRef.current?.abort();
-      const ctrl = new AbortController();
-      abortRef.current = ctrl;
-      let timedOut = false;
-      const timer = window.setTimeout(() => {
-        timedOut = true;
-        ctrl.abort();
-      }, REQUEST_TIMEOUT_MS);
-      const t0 = performance.now();
-      setStatus({ kind: 'loading' });
-
-      try {
-        const data = await fetchGraph(d, ctrl.signal);
-        replaceGraph(data, d, false);
-        setStatus({ kind: 'ok', ms: performance.now() - t0, nodes: data.nodes.length, at: now() });
-      } catch (e) {
-        setStatus({ kind: 'error', message: describeError(e, timedOut, REQUEST_TIMEOUT_MS / 1000) });
-      } finally {
-        window.clearTimeout(timer);
-        if (abortRef.current === ctrl) abortRef.current = null;
-      }
-    },
-    [replaceGraph]
-  );
 
   const cancel = useCallback(() => abortRef.current?.abort(), []);
 
@@ -110,7 +78,8 @@ export function useGraphData() {
           }
         }
         if (ctrl.signal.aborted) return { ok: false, message: 'Запрос отменён' };
-        replaceGraph(graph, d, false);
+        const root = data.nodes.find((node) => node.group === 'root')?.id ?? d;
+        replaceGraph(graph, root, false);
         setStatus({ kind: 'ok', ms: performance.now() - t0, nodes: graph.nodes.length, at: now() });
         return { ok: true };
       } catch (e) {
@@ -169,7 +138,7 @@ export function useGraphData() {
     try {
       const patch = demoRef.current
         ? await buildDemoRetry(source)
-        : await retrySource(source, domainRef.current, base.meta?.investigationId, ctrl.signal);
+        : await retrySource(source, base.meta?.investigationId, ctrl.signal);
       if (retryRef.current.get(source) !== ctrl) return;
       const ms = Math.round(performance.now() - t0);
       setRaw((prev) => (prev ? applyRetry(prev, source, patch, ms, protectedId) : prev));
@@ -191,5 +160,5 @@ export function useGraphData() {
     }
   }, []);
 
-  return { raw, graphKey, domain, status, retrying, load, start, loadDemo, cancel, retry, openInvestigation };
+  return { raw, graphKey, domain, status, retrying, start, loadDemo, cancel, retry, openInvestigation };
 }

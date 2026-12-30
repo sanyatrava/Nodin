@@ -3,7 +3,7 @@ from typing import Any
 
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.sql import func
+from sqlalchemy import func, select
 
 from services.repository.models import DiscoveryRun, SourceResult
 
@@ -19,9 +19,9 @@ class DiscoveryRunRepository:
         status: str = "finished",
     ) -> int:
         """
-        Создает запись в DiscoveryRun и возвращает DiscoveryRun.id
+        Создаёт запись в DiscoveryRun и возвращает DiscoveryRun.id
         """
-        
+
         stmt = (
             pg_insert(DiscoveryRun)
             .values(
@@ -43,7 +43,7 @@ class DiscoveryRunRepository:
         """
         Статус каждого источника(crt.sh, ripestat, ...) в конкретном запуске
         """
-        
+
         if not sources_meta:
             return
 
@@ -60,3 +60,31 @@ class DiscoveryRunRepository:
 
         stmt = pg_insert(SourceResult).values(rows)
         await self.session.execute(stmt)
+
+    async def latest_sources(self, investigation_id: int) -> tuple[int | None, dict[str, Any]]:
+        """Возвращает последний статус отдельно для каждого источника"""
+        stmt = (
+            select(
+                DiscoveryRun.id.label("run_id"),
+                SourceResult.source,
+                SourceResult.status,
+                SourceResult.duration_ms,
+                SourceResult.error_msg,
+            )
+            .join(SourceResult, SourceResult.discovery_run_id == DiscoveryRun.id)
+            .where(DiscoveryRun.investigation_id == investigation_id)
+            .order_by(DiscoveryRun.id.desc(), SourceResult.id.desc())
+        )
+
+        rows = (await self.session.execute(stmt)).mappings().all()
+        sources = {}
+
+        # Повтор одного источника не должен стирать статусы остальных источников
+        for row in rows:
+            sources.setdefault(row["source"], {
+                "ok": row["status"] == "success",
+                "message": row["error_msg"] or None,
+                "ms": row["duration_ms"],
+            })
+
+        return (rows[0]["run_id"] if rows else None), sources

@@ -69,6 +69,9 @@ export async function startInvestigation(domain: string, signal?: AbortSignal): 
     try {
       const body = await res.json();
       if (typeof body.detail === 'string' && body.detail) detail = body.detail;
+      else if (Array.isArray(body.detail) && typeof body.detail[0]?.msg === 'string') {
+        detail = body.detail[0].msg.replace(/^Value error, /, '');
+      }
     } catch {
       /* ответ без JSON */
     }

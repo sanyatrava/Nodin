@@ -52,6 +52,8 @@ docker compose up -d --build
 
 ## Как всё работает
 
+[Устройство бэкенда и описание API](docs/backend.md)
+
 | Контейнер | Назначение | Адрес |
 | :--- | :--- | :--- |
 | `frontend` | React-интерфейс через Nginx | [localhost:3000](http://localhost:3000) |
