@@ -105,6 +105,7 @@ class GraphCounts(BaseModel):
 
 
 class GraphMeta(BaseModel):
+    investigation_status: str | None = None
     investigation_id: int | None = None
     run_id: int | None = None
     source: str | None = None
@@ -122,6 +123,9 @@ class GraphResponse(BaseModel):
 
 
 class RetryResponse(BaseModel):
+    investigation_status: str
+    run_id: int
+    sources: dict[str, SourceStatus]
     nodes: list[GraphNode]
     links: list[GraphLink]
     data: SourceStatus

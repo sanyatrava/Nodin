@@ -35,7 +35,8 @@ async def start_investigation(payload: InvestigationStart):
     Запускает сбор DNS, почтовых записей, сертификатов и сетевых данных,
     сохраняет новое дело и возвращает граф со статусами источников
 
-    При повторном запросе для уже сохранённого домена возвращает 409
+    Дело сразу резервируется со статусом incomplete, повторный запрос возвращает 409
+    Завершение требует успеха DNS, mail, crt.sh и probe_http, RIPEstat необязательный
     """
     return await investigations.start_investigation(payload.domain)
 
@@ -128,6 +129,7 @@ async def retry_source(investigation_id: InvestigationId, source: Source):
 
     Домен определяется по id дела, независимо от значения на клиенте
     При отказе внешнего источника возвращает data.ok=false и сохраняет статус попытки
-    HTTP-проверка зависит от данных crt.sh и может запросить их повторно
+    HTTP-проверка зависит от данных crt.sh - записываются оба результата
+    Возвращает обновлённый статус дела, последние статусы всех источников и id запуска
     """
     return await retry_investigation_source(investigation_id, source)
